@@ -1,6 +1,6 @@
 {
   "name": "terraform-lsp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Terraform language server (terraform-ls) — diagnostics, completion, and code intelligence for HCL",
   "author": {
     "name": "Michael Denyer",

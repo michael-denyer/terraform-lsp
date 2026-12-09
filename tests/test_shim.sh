@@ -70,11 +70,17 @@ assert_rejected "rejects POLL_SECS=0" \
   TERRAFORM_LSP_POLL_SECS "0"
 assert_rejected "rejects POLL_SECS=00" \
   TERRAFORM_LSP_POLL_SECS "00"
+assert_rejected "rejects overflowing MAX_RSS_KB (10 digits)" \
+  TERRAFORM_LSP_MAX_RSS_KB "1000000000"
+assert_rejected "rejects overflowing POLL_SECS (64-bit overflow)" \
+  TERRAFORM_LSP_POLL_SECS "99999999999999999999"
+assert_rejected "rejects overflowing IDLE_SECS (64-bit overflow)" \
+  TERRAFORM_LSP_IDLE_SECS "99999999999999999999"
 
-# 2. Leading-zero numeric values (e.g. 08) do not trigger octal errors.
+# 2. Leading-zero numeric values (e.g. 08, 000000000008) do not trigger octal or length errors.
 out=$(env PATH="$MOCK_BIN:$PATH" \
   TERRAFORM_LSP_MAX_RSS_KB=00 \
-  TERRAFORM_LSP_POLL_SECS=08 \
+  TERRAFORM_LSP_POLL_SECS=000000000008 \
   TERRAFORM_LSP_IDLE_SECS=00 \
   "$SHIM" --flag)
 if [ "$out" = "mock:serve --flag" ]; then
@@ -164,7 +170,7 @@ SLOW_BIN="$TMP_ROOT/slow_bin"
 mkdir -p "$SLOW_BIN"
 cat >"$SLOW_BIN/terraform-ls" <<'EOF'
 #!/usr/bin/env sh
-sleep 30
+exec sleep 30
 EOF
 chmod +x "$SLOW_BIN/terraform-ls"
 
@@ -181,6 +187,35 @@ if [ "$rc" -ne 0 ] && grep -q 'exceeded cap 1KB' "$err_file"; then
   pass "watcher enforces RSS cap and terminates server"
 else
   fail "expected RSS cap kill (rc=$rc, stderr=$(cat "$err_file"))"
+fi
+
+# 7. Watcher exits cleanly instead of spinning if sleep fails.
+REAL_SLEEP=$(command -v sleep)
+FAIL_SLEEP_BIN="$TMP_ROOT/fail_sleep_bin"
+SLEEP_CALLS="$TMP_ROOT/sleep_calls.log"
+mkdir -p "$FAIL_SLEEP_BIN"
+cat >"$FAIL_SLEEP_BIN/sleep" <<EOF
+#!/usr/bin/env sh
+printf 'call\n' >>"$SLEEP_CALLS"
+exit 1
+EOF
+chmod +x "$FAIL_SLEEP_BIN/sleep"
+cat >"$FAIL_SLEEP_BIN/terraform-ls" <<EOF
+#!/usr/bin/env sh
+exec "$REAL_SLEEP" 1
+EOF
+chmod +x "$FAIL_SLEEP_BIN/terraform-ls"
+
+env PATH="$FAIL_SLEEP_BIN:$PATH" \
+  TERRAFORM_LSP_MAX_RSS_KB=768000 \
+  TERRAFORM_LSP_POLL_SECS=1 \
+  TERRAFORM_LSP_IDLE_SECS=86400 \
+  "$SHIM" >/dev/null
+sleep_count=$(wc -l <"$SLEEP_CALLS" | tr -d ' ')
+if [ "$sleep_count" -eq 1 ]; then
+  pass "watcher exits cleanly on sleep failure without spinning"
+else
+  fail "expected 1 sleep call on sleep failure, got $sleep_count"
 fi
 
 printf '\nResults: %d passed, %d failed\n' "$PASS" "$FAIL"

@@ -21,10 +21,21 @@
 
 set -u
 
+MAX_SETTING=999999999
+
 validate_nonneg_int() {
   case "$2" in
     ''|*[!0-9]*)
       printf 'terraform-lsp: %s must be a non-negative integer, got: %s\n' "$1" "$2" >&2
+      exit 2
+      ;;
+  esac
+}
+
+validate_upper_bound() {
+  case "$2" in
+    ??????????*)
+      printf 'terraform-lsp: %s must be <= %s, got: %s\n' "$1" "$MAX_SETTING" "$2" >&2
       exit 2
       ;;
   esac
@@ -49,6 +60,10 @@ validate_nonneg_int TERRAFORM_LSP_IDLE_SECS "$IDLE_SECS"
 CAP_KB=$(strip_leading_zeros "$CAP_KB")
 POLL_SECS=$(strip_leading_zeros "$POLL_SECS")
 IDLE_SECS=$(strip_leading_zeros "$IDLE_SECS")
+
+validate_upper_bound TERRAFORM_LSP_MAX_RSS_KB "$CAP_KB"
+validate_upper_bound TERRAFORM_LSP_POLL_SECS "$POLL_SECS"
+validate_upper_bound TERRAFORM_LSP_IDLE_SECS "$IDLE_SECS"
 
 if [ "$POLL_SECS" -lt 1 ]; then
   printf 'terraform-lsp: TERRAFORM_LSP_POLL_SECS must be >= 1, got: %s\n' "$POLL_SECS" >&2
@@ -131,7 +146,10 @@ child=$!
   while kill -0 "$child" 2>/dev/null; do
     sleep "$POLL_SECS" &
     sleep_pid=$!
-    wait "$sleep_pid" 2>/dev/null || true
+    if ! wait "$sleep_pid" 2>/dev/null; then
+      sleep_pid=''
+      exit 0
+    fi
     sleep_pid=''
     kill -0 "$child" 2>/dev/null || exit 0
     rss=$(ps -o rss= -p "$child" 2>/dev/null | tr -dc '0-9')
