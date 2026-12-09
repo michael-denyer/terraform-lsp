@@ -1,0 +1,33 @@
+name: HOL Plugin Scanner
+
+# Runs the plugin-scanner check that the awesome-ai-plugins catalog uses for
+# its listings, so a change that drops the score below 75 fails here first.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: HOL Plugin Scanner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashgraph-online/ai-plugin-scanner-action@6ed3f34b07bbd674da934c532cc7473ab6365d29 # v1.2.821
+        with:
+          plugin_dir: "."
+          min_score: 75
+          fail_on_severity: none
+          pr_comment: "off"
