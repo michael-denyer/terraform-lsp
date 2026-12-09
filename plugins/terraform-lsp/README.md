@@ -4,7 +4,7 @@ Wires [terraform-ls](https://github.com/hashicorp/terraform-ls) — HashiCorp's
 Terraform language server — into Claude Code's built-in LSP integration.
 
 Follows the same pattern as
-[pyrefly-lsp-cc-plugin](https://github.com/michael-denyer/pyrefly-lsp-cc-plugin),
+[pyrefly-lsp](https://github.com/michael-denyer/pyrefly-lsp),
 including the memory cap.
 
 ## Prerequisites

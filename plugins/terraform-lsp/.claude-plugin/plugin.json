@@ -7,7 +7,7 @@
     "email": "97485362+michael-denyer@users.noreply.github.com",
     "url": "https://github.com/michael-denyer"
   },
-  "homepage": "https://github.com/michael-denyer/terraform-lsp-cc-plugin",
-  "repository": "https://github.com/michael-denyer/terraform-lsp-cc-plugin",
+  "homepage": "https://github.com/michael-denyer/terraform-lsp",
+  "repository": "https://github.com/michael-denyer/terraform-lsp",
   "license": "MIT"
 }
