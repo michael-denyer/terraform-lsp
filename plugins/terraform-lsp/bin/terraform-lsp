@@ -15,16 +15,107 @@
 # so an unchanged CPU counter across polls means the server is unused.
 #
 #   TERRAFORM_LSP_MAX_RSS_KB   RSS cap in KB (default 768000 = 750 MiB; 0 disables)
-#   TERRAFORM_LSP_POLL_SECS    seconds between checks (default 900 = 15 min)
+#   TERRAFORM_LSP_POLL_SECS    seconds between checks (default 900 = 15 min; >= 1)
 #   TERRAFORM_LSP_IDLE_SECS    kill after this long with no CPU activity
 #                              (default 86400 = 24 h; 0 disables)
 
 set -u
 
+MAX_SETTING=999999999
+
+validate_nonneg_int() {
+  case "$2" in
+    ''|*[!0-9]*)
+      printf 'terraform-lsp: %s must be a non-negative integer, got: %s\n' "$1" "$2" >&2
+      exit 2
+      ;;
+  esac
+}
+
+validate_upper_bound() {
+  case "$2" in
+    ??????????*)
+      printf 'terraform-lsp: %s must be <= %s, got: %s\n' "$1" "$MAX_SETTING" "$2" >&2
+      exit 2
+      ;;
+  esac
+}
+
+strip_leading_zeros() {
+  _val=$1
+  while [ "${_val#0}" != "$_val" ] && [ "$_val" != "0" ]; do
+    _val=${_val#0}
+  done
+  printf '%s' "$_val"
+}
+
+CAP_KB=${TERRAFORM_LSP_MAX_RSS_KB:-768000}
+POLL_SECS=${TERRAFORM_LSP_POLL_SECS:-900}
+IDLE_SECS=${TERRAFORM_LSP_IDLE_SECS:-86400}
+
+validate_nonneg_int TERRAFORM_LSP_MAX_RSS_KB "$CAP_KB"
+validate_nonneg_int TERRAFORM_LSP_POLL_SECS "$POLL_SECS"
+validate_nonneg_int TERRAFORM_LSP_IDLE_SECS "$IDLE_SECS"
+
+CAP_KB=$(strip_leading_zeros "$CAP_KB")
+POLL_SECS=$(strip_leading_zeros "$POLL_SECS")
+IDLE_SECS=$(strip_leading_zeros "$IDLE_SECS")
+
+validate_upper_bound TERRAFORM_LSP_MAX_RSS_KB "$CAP_KB"
+validate_upper_bound TERRAFORM_LSP_POLL_SECS "$POLL_SECS"
+validate_upper_bound TERRAFORM_LSP_IDLE_SECS "$IDLE_SECS"
+
+if [ "$POLL_SECS" -lt 1 ]; then
+  printf 'terraform-lsp: TERRAFORM_LSP_POLL_SECS must be >= 1, got: %s\n' "$POLL_SECS" >&2
+  exit 2
+fi
+
 TFLS=$(command -v terraform-ls || true)
 if [ -z "$TFLS" ]; then
+  best_major=-1
+  best_minor=-1
+  best_patch=-1
   for cand in "$HOME"/.vscode/extensions/hashicorp.terraform-*/bin/terraform-ls; do
-    [ -x "$cand" ] && TFLS=$cand
+    if [ ! -f "$cand" ] || [ ! -x "$cand" ]; then
+      continue
+    fi
+    ext=${cand#"$HOME"/.vscode/extensions/hashicorp.terraform-}
+    ver=${ext%%/bin/terraform-ls}
+    ver=${ver%%-*}
+    ver_rest=$ver
+    maj=${ver_rest%%.*}
+    if [ "$maj" != "$ver_rest" ]; then
+      ver_rest=${ver_rest#*.}
+      min=${ver_rest%%.*}
+      if [ "$min" != "$ver_rest" ]; then
+        ver_rest=${ver_rest#*.}
+        pat=${ver_rest%%.*}
+      else
+        pat=0
+      fi
+    else
+      min=0
+      pat=0
+    fi
+    case "$maj:$min:$pat" in
+      *[!0-9:]*|*::*|:*|*:)
+        if [ -z "$TFLS" ]; then
+          TFLS=$cand
+        fi
+        continue
+        ;;
+    esac
+    maj=$(strip_leading_zeros "$maj")
+    min=$(strip_leading_zeros "$min")
+    pat=$(strip_leading_zeros "$pat")
+    if [ "$maj" -gt "$best_major" ] \
+      || { [ "$maj" -eq "$best_major" ] && [ "$min" -gt "$best_minor" ]; } \
+      || { [ "$maj" -eq "$best_major" ] && [ "$min" -eq "$best_minor" ] && [ "$pat" -gt "$best_patch" ]; }; then
+      best_major=$maj
+      best_minor=$min
+      best_patch=$pat
+      TFLS=$cand
+    fi
   done
 fi
 
@@ -36,10 +127,6 @@ if [ -z "$TFLS" ]; then
   exit 127
 fi
 
-CAP_KB=${TERRAFORM_LSP_MAX_RSS_KB:-768000}
-POLL_SECS=${TERRAFORM_LSP_POLL_SECS:-900}
-IDLE_SECS=${TERRAFORM_LSP_IDLE_SECS:-86400}
-
 if [ "$CAP_KB" -eq 0 ] && [ "$IDLE_SECS" -eq 0 ]; then
   exec "$TFLS" serve "$@"
 fi
@@ -50,12 +137,25 @@ fi
 child=$!
 
 (
+  sleep_pid=''
+  trap 'if [ -n "$sleep_pid" ]; then kill "$sleep_pid" 2>/dev/null || true; sleep_pid=""; fi; exit 0' TERM INT HUP
+  trap 'if [ -n "$sleep_pid" ]; then kill "$sleep_pid" 2>/dev/null || true; fi' EXIT
+
   last_cpu=''
   idle=0
   while kill -0 "$child" 2>/dev/null; do
-    sleep "$POLL_SECS"
-    rss=$(ps -o rss= -p "$child" 2>/dev/null | tr -d ' ')
-    [ -n "$rss" ] || exit 0
+    sleep "$POLL_SECS" &
+    sleep_pid=$!
+    if ! wait "$sleep_pid" 2>/dev/null; then
+      sleep_pid=''
+      exit 0
+    fi
+    sleep_pid=''
+    kill -0 "$child" 2>/dev/null || exit 0
+    rss=$(ps -o rss= -p "$child" 2>/dev/null | tr -dc '0-9')
+    case "$rss" in
+      ''|*[!0-9]*) exit 0 ;;
+    esac
     if [ "$CAP_KB" -gt 0 ] && [ "$rss" -gt "$CAP_KB" ]; then
       printf 'terraform-lsp: RSS %sKB exceeded cap %sKB, killing server for client respawn\n' \
         "$rss" "$CAP_KB" >&2
@@ -63,7 +163,8 @@ child=$!
       exit 0
     fi
     if [ "$IDLE_SECS" -gt 0 ]; then
-      cpu=$(ps -o time= -p "$child" 2>/dev/null | tr -d ' ')
+      cpu=$(ps -o time= -p "$child" 2>/dev/null | tr -d ' \t\r\n')
+      [ -n "$cpu" ] || exit 0
       if [ "$cpu" = "$last_cpu" ]; then
         idle=$((idle + POLL_SECS))
         if [ "$idle" -ge "$IDLE_SECS" ]; then
@@ -77,12 +178,13 @@ child=$!
       fi
     fi
   done
-) &
+) </dev/null &
 watcher=$!
 
 trap 'kill "$child" "$watcher" 2>/dev/null' TERM INT HUP
 
 wait "$child"
 status=$?
-kill "$watcher" 2>/dev/null
+kill "$watcher" 2>/dev/null || true
+wait "$watcher" 2>/dev/null || true
 exit "$status"

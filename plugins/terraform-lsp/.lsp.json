@@ -1,0 +1,10 @@
+{
+  "terraform-ls": {
+    "command": "${CLAUDE_PLUGIN_ROOT}/bin/terraform-lsp",
+    "args": [],
+    "extensionToLanguage": {
+      ".tf": "terraform",
+      ".tfvars": "terraform-vars"
+    }
+  }
+}

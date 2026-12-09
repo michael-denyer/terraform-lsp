@@ -5,7 +5,7 @@ A Claude Code plugin marketplace that ships
 Terraform language server — as an LSP for Claude Code.
 
 Sibling of
-[pyrefly-lsp-cc-plugin](https://github.com/michael-denyer/pyrefly-lsp-cc-plugin),
+[pyrefly-lsp](https://github.com/michael-denyer/pyrefly-lsp),
 sharing the same shim pattern: memory cap, idle kill, client-driven respawn.
 
 ## Plugins
@@ -17,7 +17,7 @@ sharing the same shim pattern: memory cap, idle kill, client-driven respawn.
 ## Install
 
 ```text
-/plugin marketplace add michael-denyer/terraform-lsp-cc-plugin
+/plugin marketplace add michael-denyer/terraform-lsp
 /plugin install terraform-lsp@terraform-lsp-cc-plugin
 ```
 
