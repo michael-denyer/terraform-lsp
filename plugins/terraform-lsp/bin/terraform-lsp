@@ -61,7 +61,9 @@ if [ -z "$TFLS" ]; then
   best_minor=-1
   best_patch=-1
   for cand in "$HOME"/.vscode/extensions/hashicorp.terraform-*/bin/terraform-ls; do
-    [ -f "$cand" ] && [ -x "$cand" ] || continue
+    if [ ! -f "$cand" ] || [ ! -x "$cand" ]; then
+      continue
+    fi
     ext=${cand#"$HOME"/.vscode/extensions/hashicorp.terraform-}
     ver=${ext%%/bin/terraform-ls}
     ver=${ver%%-*}
